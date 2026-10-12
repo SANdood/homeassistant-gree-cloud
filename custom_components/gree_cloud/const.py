@@ -161,6 +161,20 @@ POOL_TEMP_MAX_DEFAULT = 40
 # region -- Latin America is served by the South American hosts (#34).
 # Entries created with the old name keep working through this alias.
 REGION_ALIASES = {"Latin American": "South American"}
+
+# Dry attribute (Props.DEHUMIDIFIER_MODE, "Dmod") on air conditioners, as the
+# Gree+ app sets it: Cool offers Smart, Dry offers Normal and Continuous.
+# Observed on a Livo R32 and (per PR #28) a Clivia. The target it dries to is
+# Props.HUM_SET ("Dwet"), %RH = 5 * Dwet + 15.
+DRY_MODES = {
+    "off": 15,
+    "normal": 0,
+    "continuous": 1,
+    "smart": 2,
+}
+DRY_MODES_REVERSE = {v: k for k, v in DRY_MODES.items()}
+HUMIDITY_STEP = 5
+
 GREE_CLOUD_SERVERS = {
     "Australia": "https://augrih.gree.com",
     "China Mainland": "https://grih.gree.com",

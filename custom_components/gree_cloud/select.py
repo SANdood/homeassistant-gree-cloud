@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import NamedTuple
 
-from greeclimate_davo22.device import Device
+from greeclimate_davo22.device import Device, Props
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.const import EntityCategory
@@ -16,6 +16,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
     DISPATCH_DEVICE_DISCOVERED,
+    DRY_MODES,
+    DRY_MODES_REVERSE,
     POWER_LIMIT_LEVELS,
     PROP_POWER_REDUCE_GEAR,
     PROP_POWER_REDUCE_TYPE,
@@ -86,14 +88,20 @@ async def async_setup_entry(
         if is_pool_device(coordinator):
             async_add_entities([GreeCloudPoolFunctionSelect(coordinator)])
             return
-        if not _supports_power_limit(coordinator.device):
+        entities: list[SelectEntity] = []
+        # cb: the dry attribute (Dmod) select, wherever the unit reports Dmod.
+        if coordinator.device.get_property(Props.DEHUMIDIFIER_MODE) is not None:
+            entities.append(GreeCloudDryModeSelect(coordinator))
+        if _supports_power_limit(coordinator.device):
+            entities.append(GreeCloudPowerLimitSelect(coordinator))
+        else:
             _LOGGER.debug(
                 "%s does not report %s, skipping power limit select",
                 coordinator.device.device_info.name,
                 PROP_POWER_REDUCE_TYPE,
             )
-            return
-        async_add_entities([GreeCloudPowerLimitSelect(coordinator)])
+        if entities:
+            async_add_entities(entities)
 
     for coordinator in entry.runtime_data.coordinators:
         init_device(coordinator)
@@ -166,3 +174,39 @@ class HeatPumpMode(GreeCloudEntity, SelectEntity):
         await self.coordinator.async_heatpump_command(
             "Mod", next(key for key, value in MODE_NAMES.items() if value == option)
         )
+
+
+class GreeCloudDryModeSelect(GreeCloudEntity, SelectEntity):
+    """The dry attribute (Dmod): off, normal, continuous or smart.
+
+    The unit decides which values apply in which mode (Gree+ offers Smart in
+    Cool, Normal and Continuous in Dry); this entity writes what it is given.
+    Normal in Dry forces the setpoint to 16 C on the units observed.
+    """
+
+    _attr_name = "Dry mode"
+    _attr_options = list(DRY_MODES)
+
+    def __init__(self, coordinator: CloudDeviceDataUpdateCoordinator) -> None:
+        """Initialize the select."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.device.device_info.mac}_dry_mode"
+
+    @property
+    def current_option(self) -> str | None:
+        """Return the unit's dry attribute."""
+        raw = self.coordinator.device.get_property(Props.DEHUMIDIFIER_MODE)
+        return DRY_MODES_REVERSE.get(raw)
+
+    async def async_select_option(self, option: str) -> None:
+        """Write the dry attribute."""
+        _LOGGER.debug(
+            "Setting dry mode to %s for %s",
+            option,
+            self.coordinator.device.device_info.name,
+        )
+        self.coordinator.device.set_property(
+            Props.DEHUMIDIFIER_MODE, DRY_MODES[option]
+        )
+        await self.coordinator.push_state_update()
+        self.async_write_ha_state()
