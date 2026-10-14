@@ -8,12 +8,19 @@ import copy
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
+from time import monotonic
 from typing import Any
 
 from greeclimate_davo22.cloud_api import GreeCloudApi
 from greeclimate_davo22.cloud_device import CloudDevice
 from greeclimate_davo22.cloud_gateway import GreeCloudGateway
-from greeclimate_davo22.device import Props
+from greeclimate_davo22.device import (
+    TEMP_MAX_TABLE,
+    TEMP_MIN_TABLE,
+    TEMP_OFFSET,
+    Props,
+    TemperatureUnits,
+)
 from greeclimate_davo22.deviceinfo import DeviceInfo
 from greeclimate_davo22.mqtt_client import GreeMqttClient
 
@@ -80,6 +87,7 @@ from .const import (
     PROP_POWER_REDUCE_GEAR,
     PROP_POWER_REDUCE_TYPE,
     PROP_ROOM_TEMP,
+    STALE_AFTER,
     UPDATE_INTERVAL,
 )
 
@@ -189,6 +197,11 @@ REPORT_ON_REQUEST_SERIES = (1,)
 FIRST_REPORT_TIMEOUT = 5
 
 
+# cb: key under which the coordinator's snapshot lists stale properties. Not a
+# device property; nothing reads coordinator.data, it only drives updates.
+_STALE_DATA_KEY = "_stale"
+
+
 class HWHPAwareCloudDevice(CloudDevice):
     """CloudDevice subclass that also requests HWHP-specific properties.
 
@@ -220,6 +233,8 @@ class HWHPAwareCloudDevice(CloudDevice):
         self._in_mqtt_callback = False
         self._requests_heard_on = None
         self._request_log_tries = 0
+        # cb: when each property was last reported (see STALE_AFTER).
+        self._reported_at: dict[str, float] = {}
 
     @property
     def lives_on_pushes(self) -> bool:
@@ -368,6 +383,23 @@ class HWHPAwareCloudDevice(CloudDevice):
         ) if getattr(self, "device_kind", "unknown") == "heatpump" else WritePolicy()
 
     def handle_state_update(self, **kwargs):
+        """Record report times, defer the TemSen encoding check, then apply.
+
+        cb: every packet passes through here (poll replies and pushes alike).
+        The library settles the TemSen encoding (+40 offset or raw) on the
+        first packet that carries TemSen, even when it reads 0, and never looks
+        again; a raw-encoding unit whose first reading is 0 is then decoded with
+        the offset for good (cmroche/greeclimate#196). Wait for a non-zero one.
+        """
+        now = monotonic()
+        for key in kwargs:
+            self._reported_at[key] = now
+        defer_check = self.check_version and not kwargs.get(Props.TEMP_SENSOR.value)
+        self._handle_state_update_upstream(**kwargs)
+        if defer_check:
+            self.check_version = True
+
+    def _handle_state_update_upstream(self, **kwargs):
         """Never combine Hi/Lo halves from different MQTT messages."""
         if model_profile(self.model_id) is None:
             super().handle_state_update(**kwargs)
@@ -384,6 +416,57 @@ class HWHPAwareCloudDevice(CloudDevice):
         super().handle_state_update(**kwargs)
         if pushed:
             self._state_pushed()
+
+    def is_fresh(self, key: str) -> bool:
+        """Return whether the unit reported this property within STALE_AFTER."""
+        reported = self._reported_at.get(key)
+        return reported is not None and monotonic() - reported <= STALE_AFTER
+
+    def stale_keys(self) -> list[str]:
+        """Return the properties not reported within STALE_AFTER."""
+        now = monotonic()
+        return sorted(
+            key for key, at in self._reported_at.items() if now - at > STALE_AFTER
+        )
+
+    @property
+    def current_temperature(self) -> int | None:
+        """Return the unit's own temperature sensor (TemSen), or None.
+
+        Replaces greeclimate_davo22 Device.current_temperature (still so in
+        2.7.6, device.py:481-496), which makes the reading echo the setpoint twice:
+
+        - it returns target_temperature whenever TemSen is missing, reads 0 on
+          +40-offset firmware, or is out of range, so "no reading" looks
+          exactly like a reading equal to the setpoint;
+        - in Fahrenheit it decodes TemSen (whole degrees Celsius) through the
+          setpoint's TemRec bit, so one 24 C reading shows as 75 F or 76 F
+          depending on whether the setpoint is 75 or 76.
+
+        None (unknown) means no usable reading: TemSen never reported, not
+        reported within STALE_AFTER, 0 on offset firmware (no sensor), or out
+        of range. The encoding is the library's: raw on version-4 firmware
+        (from hid, or inferred from a first non-zero reading below 40), else
+        offset by +40.
+        """
+        raw = self.get_property(Props.TEMP_SENSOR)
+        if raw is None or not self.is_fresh(Props.TEMP_SENSOR.value):
+            return None
+        major = self.version and int(self.version.split(".")[0])
+        if major == 4:
+            celsius = raw
+        elif raw != 0:
+            celsius = raw - TEMP_OFFSET
+        else:
+            return None
+        if not TEMP_MIN_TABLE <= celsius <= TEMP_MAX_TABLE:
+            _LOGGER.warning(
+                "Ignoring out-of-range TemSen %s from %s", raw, self.device_info.name
+            )
+            return None
+        if self.temperature_units == TemperatureUnits.F:
+            return round(celsius * 9 / 5 + 32)
+        return celsius
 
     async def async_heatpump_command(self, key: str, value: Any) -> dict:
         """One approved write, strict ACK, then readback. Never retry writes."""
@@ -656,10 +739,22 @@ class CloudDeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             device.push_listener = self._state_pushed
 
     @callback
+    def _snapshot(self) -> dict[str, Any]:
+        """Copy the device state, including which measured values are stale.
+
+        cb: with always_update=False an unchanged snapshot skips the entity
+        updates, so a value that merely ages out would never be shown as
+        unknown; listing the stale keys makes that a change.
+        """
+        data = copy.deepcopy(self.device.raw_properties)
+        if isinstance(self.device, HWHPAwareCloudDevice):
+            data[_STALE_DATA_KEY] = self.device.stale_keys()
+        return data
+
     def _state_pushed(self) -> None:
         """Publish the state a heat pump sent by itself (#75)."""
         self._error_count = 0
-        self.async_set_updated_data(copy.deepcopy(self.device.raw_properties))
+        self.async_set_updated_data(self._snapshot())
         if self.device.request_log_due:
             self.config_entry.async_create_background_task(
                 self.hass, self.device.async_hear_requests(), "gree_cloud request log"
@@ -716,7 +811,7 @@ class CloudDeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.name,
             reason or "timeout",
         )
-        return copy.deepcopy(self.device.raw_properties)
+        return self._snapshot()
 
     async def async_heatpump_command(self, key: str, value: Any) -> None:
         """Native entity command path, no optimistic state and no automatic retry."""
@@ -747,7 +842,7 @@ class CloudDeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug(
                 "Raw properties for %s: %s", self.name, self.device.raw_properties
             )
-            return copy.deepcopy(self.device.raw_properties)
+            return self._snapshot()
 
         except asyncio.TimeoutError as error:
             if (pushed := self._pushed_state(error)) is not None:
@@ -772,7 +867,7 @@ class CloudDeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     f"Cloud device {self.name} has not answered yet"
                 ) from error
             # Return last known state if within error threshold
-            return copy.deepcopy(self.device.raw_properties)
+            return self._snapshot()
 
         except Exception as error:
             # Somebody else's reply ended the wait (the app is open).
@@ -790,7 +885,7 @@ class CloudDeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     try:
                         await self.device.update_state()
                         self._error_count = 0
-                        return copy.deepcopy(self.device.raw_properties)
+                        return self._snapshot()
                     except Exception as retry_error:
                         _LOGGER.warning(
                             "State update failed after reconnect for %s: %s",
@@ -804,7 +899,7 @@ class CloudDeviceDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise UpdateFailed(
                     f"Cloud device {self.name} failed to update"
                 ) from error
-            return copy.deepcopy(self.device.raw_properties)
+            return self._snapshot()
 
     async def push_state_update(self):
         """Send state updates to the cloud device."""
