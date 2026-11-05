@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from greeclimate_davo22.device import (
+from .greeclimate_davo22.device import (
     HUMIDITY_MAX,
     HUMIDITY_MIN,
     TEMP_MAX,
@@ -51,6 +51,8 @@ from .const import (
     FAN_MEDIUM_HIGH,
     FAN_MEDIUM_LOW,
     HUMIDITY_STEP,
+    PROP_POWER_REDUCE_GEAR,
+    PROP_POWER_REDUCE_TYPE,
     TARGET_TEMPERATURE_STEP,
     TARGET_TEMPERATURE_STEP_HALF,
 )
@@ -235,7 +237,12 @@ class GreeCloudClimateEntity(GreeCloudEntity, ClimateEntity):
         if not self._supports_dry_target:
             return None
         raw = self.coordinator.device.get_property(Props.DEHUMIDIFIER_MODE)
-        return {"dry_mode": DRY_MODES_REVERSE.get(raw), "dry_mode_raw": raw}
+        attrs = {"dry_mode": DRY_MODES_REVERSE.get(raw), "dry_mode_raw": raw}
+        reported = self.coordinator.device.raw_properties
+        if PROP_POWER_REDUCE_TYPE in reported:
+            attrs["power_reduce_type"] = reported[PROP_POWER_REDUCE_TYPE]
+            attrs["power_reduce_gear"] = reported.get(PROP_POWER_REDUCE_GEAR)
+        return attrs
 
     @property
     def _supports_half_degree(self) -> bool:

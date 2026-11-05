@@ -65,6 +65,11 @@ PROP_COMPRESSOR_FREQ = "CompressorFqy"
 # it needs no extra request - only an entity to surface it.
 PROP_HUMIDITY = "DwatSen"
 
+# Compressor power limit (Gree+ "power reduce"). PowReduceType is non-zero on
+# units that offer it; the rest answer 0 or leave the key out.
+PROP_POWER_REDUCE_TYPE = "PowReduceType"
+PROP_POWER_REDUCE_GEAR = "PowReduceGear"
+
 # Dry attribute (Props.DEHUMIDIFIER_MODE, "Dmod") on air conditioners, as the
 # Gree+ app sets it: Cool offers Smart, Dry offers Normal and Continuous.
 # Observed on a Livo R32 and (per PR #28) a Clivia. The target it dries to is

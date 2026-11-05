@@ -10,17 +10,17 @@ import logging
 from time import monotonic
 from typing import Any
 
-from greeclimate_davo22.cloud_api import CloudDeviceInfo, GreeCloudApi
-from greeclimate_davo22.cloud_device import CloudDevice
-from greeclimate_davo22.device import (
+from .greeclimate_davo22.cloud_api import CloudDeviceInfo, GreeCloudApi
+from .greeclimate_davo22.cloud_device import CloudDevice
+from .greeclimate_davo22.device import (
     TEMP_MAX_TABLE,
     TEMP_MIN_TABLE,
     TEMP_OFFSET,
     Props,
     TemperatureUnits,
 )
-from greeclimate_davo22.deviceinfo import DeviceInfo
-from greeclimate_davo22.mqtt_client import GreeMqttClient
+from .greeclimate_davo22.deviceinfo import DeviceInfo
+from .greeclimate_davo22.mqtt_client import GreeMqttClient
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
@@ -44,6 +44,8 @@ from .const import (
     MAX_ERRORS,
     PROP_COMPRESSOR_FREQ,
     PROP_ENERGY_TOTAL,
+    PROP_POWER_REDUCE_GEAR,
+    PROP_POWER_REDUCE_TYPE,
     STALE_AFTER,
     UPDATE_INTERVAL,
 )
@@ -64,7 +66,12 @@ _HWHP_EXTRA_PROPS = [
 # Extra properties reported by AC units, surfaced by the sensor platform. The
 # cloud serves these even though the local UDP protocol does not, so they are
 # only available on this integration.
-_SENSOR_EXTRA_PROPS = [PROP_ENERGY_TOTAL, PROP_COMPRESSOR_FREQ]
+_SENSOR_EXTRA_PROPS = [
+    PROP_ENERGY_TOTAL,
+    PROP_COMPRESSOR_FREQ,
+    PROP_POWER_REDUCE_TYPE,
+    PROP_POWER_REDUCE_GEAR,
+]
 
 # Key under which the coordinator's snapshot lists stale properties. Not a
 # device property; nothing reads coordinator.data, it only drives updates.
