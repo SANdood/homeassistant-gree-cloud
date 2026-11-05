@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from greeclimate_davo22.device import Props
+from .greeclimate_davo22.device import Props
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.core import HomeAssistant, callback
