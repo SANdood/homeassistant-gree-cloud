@@ -611,6 +611,8 @@
       'climate.living_room': dict({
         'attributes': dict({
           'current_temperature': 19,
+          'dry_mode': 'normal',
+          'dry_mode_raw': 0,
           'fan_mode': 'medium-low',
           'fan_modes': list([
             'auto',
@@ -621,6 +623,7 @@
             'high',
           ]),
           'friendly_name': 'Living Room',
+          'humidity': 15,
           'hvac_modes': list([
             'auto',
             'cool',
@@ -629,7 +632,9 @@
             'heat',
             'off',
           ]),
+          'max_humidity': 80,
           'max_temp': 30,
+          'min_humidity': 30,
           'min_temp': 8,
           'preset_mode': 'none',
           'preset_modes': list([
@@ -644,6 +649,7 @@
             'PRESET_MODE',
             'SWING_HORIZONTAL_MODE',
             'SWING_MODE',
+            'TARGET_HUMIDITY',
             'TARGET_TEMPERATURE',
             'TURN_OFF',
             'TURN_ON',
@@ -668,6 +674,7 @@
             'fixed_lower_middle',
             'fixed_lower',
           ]),
+          'target_humidity_step': 5,
           'target_temp_step': 1,
           'temperature': 21,
         }),
@@ -678,6 +685,24 @@
         'state': 'off',
         'translation_key': 'climate',
         'unique_id': 'aa0000000001',
+      }),
+      'select.living_room_dry_mode': dict({
+        'attributes': dict({
+          'friendly_name': 'Living Room Dry mode',
+          'options': list([
+            'off',
+            'normal',
+            'continuous',
+            'smart',
+          ]),
+        }),
+        'category': None,
+        'device': 'Living Room',
+        'disabled_by': None,
+        'name': 'Dry mode',
+        'state': 'normal',
+        'translation_key': None,
+        'unique_id': 'aa0000000001_dry_mode',
       }),
       'sensor.living_room_compressor_frequency': dict({
         'attributes': dict({
