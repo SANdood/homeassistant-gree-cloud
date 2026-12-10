@@ -439,10 +439,19 @@ class GreeCloudClimateEntity(GreeCloudEntity, ClimateEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Expose which sensor supplies the current temperature, if any."""
-        if not self._external_sensor:
-            return None
-        return {"external_temperature_sensor": self._external_sensor}
+        """Expose the external temperature sensor (if any) and the dry attribute.
+
+        cb: the dry attribute (dry_mode / dry_mode_raw) rides the climate state so
+        a REST client sees it in the state it already reads.
+        """
+        attrs: dict[str, Any] = {}
+        if self._external_sensor:
+            attrs["external_temperature_sensor"] = self._external_sensor
+        if self._supports_dry_target:
+            raw = self.coordinator.device.get_property(Props.DEHUMIDIFIER_MODE)
+            attrs["dry_mode"] = DRY_MODES_REVERSE.get(raw)
+            attrs["dry_mode_raw"] = raw
+        return attrs or None
 
     @property
     def _supports_dry_target(self) -> bool:
@@ -486,14 +495,6 @@ class GreeCloudClimateEntity(GreeCloudEntity, ClimateEntity):
         self.coordinator.device.target_humidity = value
         await self.coordinator.push_state_update()
         self.async_write_ha_state()
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Expose the dry attribute beside the climate state."""
-        if not self._supports_dry_target:
-            return None
-        raw = self.coordinator.device.get_property(Props.DEHUMIDIFIER_MODE)
-        return {"dry_mode": DRY_MODES_REVERSE.get(raw), "dry_mode_raw": raw}
 
     @property
     def _supports_half_degree(self) -> bool:
