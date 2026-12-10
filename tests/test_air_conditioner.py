@@ -258,7 +258,11 @@ async def test_power_limit(
 
 
 async def test_no_power_limit_on_a_unit_without_it(hass: HomeAssistant, cloud, unit: FakeUnit) -> None:
-    assert hass.states.async_entity_ids("select") == []
+    # cb: the fork adds a Dry mode select wherever the unit reports Dmod;
+    # the power-limit select must still be absent.
+    assert [
+        e for e in hass.states.async_entity_ids("select") if not e.endswith("_dry_mode")
+    ] == []
 
 
 async def test_an_unanswered_command_does_not_fail_the_call(
